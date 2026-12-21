@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 
@@ -23,7 +24,7 @@ class Finding:
 
 def _ops(spec):
     out = {}
-    for path, item in (spec.get("paths") or {}).items():
+    for path, item in ((spec or {}).get("paths") or {}).items():
         for method, operation in (item or {}).items():
             if method.lower() in {"get", "post", "put", "patch", "delete", "head", "options"}:
                 out[(path, method.lower())] = operation or {}
@@ -35,13 +36,22 @@ def _schema_of(operation, part):
         body = operation.get("requestBody") or {}
         sources = [body]
     else:
-        sources = list((operation.get("responses") or {}).values())
+        responses = operation.get("responses") or {}
+        ordered = sorted(
+            responses.items(),
+            key=lambda kv: (0 if str(kv[0]).startswith("2") else 1, str(kv[0])),
+        )
+        sources = [val for _, val in ordered]
     for source in sources:
         content = (source or {}).get("content") or {}
         for media in content.values():
             if isinstance(media, dict) and isinstance(media.get("schema"), dict):
                 return media["schema"]
     return {}
+
+
+def _enum_keys(values):
+    return {json.dumps(v, sort_keys=True, default=str) for v in (values or [])}
 
 
 def _compare_schema(findings, location, part, old_schema, new_schema):
@@ -78,8 +88,8 @@ def _compare_schema(findings, location, part, old_schema, new_schema):
                     f"type changed {old_type} -> {new_type}",
                 )
             )
-        old_enum = set((old_props[field] or {}).get("enum") or [])
-        new_enum = set((new_props[field] or {}).get("enum") or [])
+        old_enum = _enum_keys((old_props[field] or {}).get("enum"))
+        new_enum = _enum_keys((new_props[field] or {}).get("enum"))
         if old_enum and new_enum and old_enum - new_enum:
             findings.append(
                 Finding(f"{part}_enum_narrowed", True, f"{location} {field}", "enum narrowed")
